@@ -18,7 +18,7 @@ public class DataFileHandler {
      * @return Масив об'єктів Duration.
      */
     public static Duration[] loadArrayFromFile(String filePath) {
-        Duration[] temporaryArray = new Duration[1000];
+        Duration[] temporaryArray = new Duration[100000];
         int currentIndex = 0;
         int lineNumber = 0;
 

@@ -2,7 +2,6 @@ import java.time.Duration;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
-import java.util.ListIterator;
 import java.util.Vector;
 
 /**
@@ -239,31 +238,43 @@ public class BasicDataOperationsUsingList {
         // назву операції будуємо до заміру, щоб склеювання рядка не потрапило у вимір
         String operationName = "вибірка даних: масив Duration[], " + phase + ", умова: " + conditionDescription;
         long timeStart = System.nanoTime();
-        Duration[] matches = new Duration[values.length];
+        Duration[] matches;
         int count = 0;
         int inspected = 0;
         if (!sorted) {
             // Невпорядковані дані: перевіряємо кожне входження.
             // Duration не має isBefore/isAfter, тому порівнюємо через compareTo().
+            matches = new Duration[values.length];
             for (Duration value : values) {
                 inspected++;
                 if (value.compareTo(threshold) > 0) matches[count++] = value;
             }
         } else {
-            // Масив упорядкований за зростанням, тому значення, більші за межу, лежать у його кінці.
-            // Ідемо від кінця до початку і зупиняємось на першому значенні, не більшому за межу:
-            // ліворуч від нього всі значення ще менші, тож перевіряти їх не потрібно.
-            for (int i = values.length - 1; i >= 0; i--) {
-                Duration value = values[i];
-                inspected++;
-                if (value.compareTo(threshold) <= 0) break;
-                matches[count++] = value;
+            // Масив упорядкований за зростанням, тому значення, більші за межу,
+            // займають суцільний проміжок від межі до кінця масиву. Початок проміжку шукаємо бінарним пошуком.
+            int index = Arrays.binarySearch(values, threshold);
+            if (index < 0) {
+                // Межі немає в даних: binarySearch() повертає -(точка вставки) - 1,
+                // а точка вставки і є індексом першого значення, більшого за межу.
+                index = -index - 1;
+            } else {
+                // Межа є в даних. Для однакових значень binarySearch() повертає індекс
+                // будь-якого з них, тому зсуваємось за останнє входження: сама межа в умову не входить.
+                while (index < values.length && values[index].compareTo(threshold) == 0) index++;
             }
+            // Копіюємо проміжок до кінця масиву одним викликом, без перевірки кожного елемента.
+            matches = Arrays.copyOfRange(values, index, values.length);
+            count = matches.length;
         }
         PerformanceTracker.displayOperationTime(timeStart, operationName);
-        // Друк результатів не входить у виміряний час пошуку.
-        System.out.println("Переглянуто елементів: " + inspected);
-        for (int i = 0; i < count; i++) System.out.println(matches[i]);
+        // Запис результатів у файл не входить у виміряний час пошуку; на екран значення не виводяться.
+        if (sorted) {
+            System.out.println("Межу вибірки знайдено методом Arrays.binarySearch()");
+        } else {
+            System.out.println("Переглянуто елементів: " + inspected);
+        }
+        DataFileHandler.writeArrayToFile(Arrays.copyOf(matches, count),
+                BasicDataOperations.SELECTION_FILE_PREFIX + ".array." + (sorted ? "after" : "before") + ".data");
         System.out.println("У масиві знайдено " + count + " входжень (повтори враховано). Умова: " + conditionDescription + ".");
         return count;
     }
@@ -277,32 +288,49 @@ public class BasicDataOperationsUsingList {
         // назву операції будуємо до заміру, щоб склеювання рядка не потрапило у вимір
         String operationName = "вибірка даних: Vector<Duration>, " + phase + ", умова: " + conditionDescription;
         long timeStart = System.nanoTime();
-        Duration[] matches = new Duration[values.size()];
+        Duration[] matches = null;
+        List<Duration> range = null;
         int count = 0;
         int inspected = 0;
         if (!sorted) {
             // Невпорядковані дані: перевіряємо кожне входження.
             // Duration не має isBefore/isAfter, тому порівнюємо через compareTo().
+            matches = new Duration[values.size()];
             for (Duration value : values) {
                 inspected++;
                 if (value.compareTo(threshold) > 0) matches[count++] = value;
             }
         } else {
-            // Список упорядкований за зростанням, тому значення, більші за межу, лежать у його кінці.
-            // Зворотний обхід ListIterator починаємо з позиції size() і рухаємось через previous().
-            // Зупиняємось на першому значенні, не більшому за межу: далі всі значення ще менші.
-            ListIterator<Duration> cursor = values.listIterator(values.size());
-            while (cursor.hasPrevious()) {
-                Duration value = cursor.previous();
-                inspected++;
-                if (value.compareTo(threshold) <= 0) break;
-                matches[count++] = value;
+            // Список упорядкований за зростанням, тому значення, більші за межу,
+            // займають суцільний проміжок від межі до кінця списку. Початок проміжку шукаємо бінарним пошуком.
+            // Vector має швидкий доступ get(index), тому і бінарний пошук, і зсув працюють без перебору.
+            int index = Collections.binarySearch(values, threshold);
+            if (index < 0) {
+                // Межі немає в даних: binarySearch() повертає -(точка вставки) - 1,
+                // а точка вставки і є індексом першого значення, більшого за межу.
+                index = -index - 1;
+            } else {
+                // Межа є в даних. Для однакових значень binarySearch() повертає індекс
+                // будь-якого з них, тому зсуваємось за останнє входження: сама межа в умову не входить.
+                while (index < values.size() && values.get(index).compareTo(threshold) == 0) index++;
             }
+            // Значення, більші за межу, вже лежать підряд до кінця списку. subList() повертає цей проміжок
+            // як подання без копіювання елементів, тому час вибірки визначає лише пошук межі.
+            range = values.subList(index, values.size());
+            count = range.size();
         }
         PerformanceTracker.displayOperationTime(timeStart, operationName);
-        // Друк результатів не входить у виміряний час пошуку.
-        System.out.println("Переглянуто елементів: " + inspected);
-        for (int i = 0; i < count; i++) System.out.println(matches[i]);
+        // Копіювання і запис результатів у файл не входять у виміряний час; на екран значення не виводяться.
+        Duration[] selection;
+        if (sorted) {
+            System.out.println("Межу вибірки знайдено методом Collections.binarySearch()");
+            selection = range.toArray(new Duration[0]);
+        } else {
+            System.out.println("Переглянуто елементів: " + inspected);
+            selection = Arrays.copyOf(matches, count);
+        }
+        DataFileHandler.writeArrayToFile(selection,
+                BasicDataOperations.SELECTION_FILE_PREFIX + ".list." + (sorted ? "after" : "before") + ".data");
         System.out.println("У List знайдено " + count + " входжень (повтори враховано). Умова: " + conditionDescription + ".");
         return count;
     }
