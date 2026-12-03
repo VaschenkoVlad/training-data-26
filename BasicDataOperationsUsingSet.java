@@ -1,6 +1,5 @@
 import java.time.Duration;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.TreeSet;
 import java.util.Set;
 
@@ -42,9 +41,11 @@ public class BasicDataOperationsUsingSet {
         locateMinMaxInSet();
         analyzeDuplicates();
 
-        // зберігаємо до файлу унікальні значення з TreeSet (без повторів); TreeSet уже впорядкований, сортування лишаємо для однакового вигляду файлів
-        Duration[] sortedSetValues = valueSet.toArray(new Duration[0]);
-        Arrays.sort(sortedSetValues);
+        // зберігаємо до файлу унікальні значення з TreeSet (без повторів); TreeSet уже впорядкований,
+        // sorted() лишаємо, щоб код не залежав від реалізації Set
+        Duration[] sortedSetValues = valueSet.stream()
+                .sorted()
+                .toArray(Duration[]::new);
         DataFileHandler.writeArrayToFile(sortedSetValues, BasicDataOperations.SORTED_FILE_PREFIX + ".set.data");
     }
 
@@ -56,11 +57,11 @@ public class BasicDataOperationsUsingSet {
         String operationName = "пошук елемента '" + valueToSearch + "' в TreeSet<Duration>";
         long timeStart = System.nanoTime();
 
-        // TreeSet тримає елементи у збалансованому червоно-чорному дереві, упорядкованому
-        // за compareTo(). contains() спускається від кореня: на кожному вузлі одне порівняння
-        // вирішує, йти ліворуч чи праворуч, тому перебирати всю множину не треба.
-        // Висота дерева близько log2(n), отже пошук займає O(log n).
-        boolean elementExists = this.valueSet.contains(valueToSearch);
+        // anyMatch() перебирає елементи потоку, доки предикат не поверне true. Це лінійний пошук, O(n).
+        // contains() у TreeSet спускався б червоно-чорним деревом від кореня і знаходив елемент
+        // за O(log n), але потік про будову дерева не знає і йде по елементах по черзі.
+        boolean elementExists = this.valueSet.stream()
+                .anyMatch(value -> value.equals(valueToSearch));
 
         PerformanceTracker.displayOperationTime(timeStart, operationName);
 
@@ -84,10 +85,15 @@ public class BasicDataOperationsUsingSet {
 
         // TreeSet зберігає елементи впорядкованими, тому найменше значення лежить у крайньому
         // лівому вузлі, а найбільше у крайньому правому: first() і last() дістали б їх за O(log n).
-        // Collections.min() і Collections.max() цього не знають і обходять усю множину
-        // ітератором, порівнюючи елементи через compareTo(); кожен виклик O(n).
-        Duration minValue = Collections.min(valueSet);
-        Duration maxValue = Collections.max(valueSet);
+        // min() і max() потоку цього не знають і переглядають усю множину,
+        // порівнюючи елементи через compareTo(); кожен виклик O(n).
+        // Обидва повертають Optional<Duration>; множина не порожня, тому значення є.
+        Duration minValue = valueSet.stream()
+                .min(Duration::compareTo)
+                .orElseThrow();
+        Duration maxValue = valueSet.stream()
+                .max(Duration::compareTo)
+                .orElseThrow();
 
         PerformanceTracker.displayOperationTime(timeStart, "визначення мiнiмального i максимального значення в TreeSet<Duration>");
 

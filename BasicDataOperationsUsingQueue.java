@@ -1,7 +1,6 @@
 import java.time.Duration;
 import java.util.Queue;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.PriorityQueue;
 
 /**
@@ -42,9 +41,11 @@ public class BasicDataOperationsUsingQueue {
         locateMinMaxInQueue();
 
         // зберігаємо до файлу відсортовані значення з PriorityQueue (з повторами);
-        // порядок обходу черги не є відсортованим, тому сортуємо копію її вмісту
-        Duration[] sortedQueueValues = valueQueue.toArray(new Duration[0]);
-        Arrays.sort(sortedQueueValues);
+        // порядок обходу черги не є відсортованим, тому сортуємо потік її елементів;
+        // потік лише читає чергу і не змінює її
+        Duration[] sortedQueueValues = valueQueue.stream()
+                .sorted()
+                .toArray(Duration[]::new);
         DataFileHandler.writeArrayToFile(sortedQueueValues, BasicDataOperations.SORTED_FILE_PREFIX + ".queue.data");
 
         // Вилучення виконуємо після пошуку і запису файлу, щоб вони працювали з повним складом черги.
@@ -55,16 +56,17 @@ public class BasicDataOperationsUsingQueue {
      * Здійснює пошук конкретного значення в черзі тривалостей.
      */
     private void findInQueue() {
-        // натозву операції будуємо до заміру, щоб склеювання рядка не потрапило у вимір
+        // назву операції будуємо до заміру, щоб склеювання рядка не потрапило у вимір
         String operationName = "пошук елемента '" + valueToSearch + "' в PriorityQueue<Duration>";
         // вимірюємо час пошуку в черзі
         long timeStart = System.nanoTime();
 
         // PriorityQueue зберігає елементи як бінарну купу в масиві: кожен батьківський елемент
         // не більший за своїх нащадків, але між «сусідніми» гілками порядку немає.
-        // Тому бінарний пошук неможливий, і contains() перебирає внутрішній масив від початку
-        // й порівнює кожен елемент через equals(), доки не знайде збіг. Це лінійний пошук, O(n).
-        boolean elementExists = this.valueQueue.contains(valueToSearch);
+        // Тому бінарний пошук неможливий. anyMatch() перебирає елементи потоку черги
+        // й порівнює кожен через equals(), доки не знайде збіг. Це лінійний пошук, O(n).
+        boolean elementExists = this.valueQueue.stream()
+                .anyMatch(value -> value.equals(valueToSearch));
 
         PerformanceTracker.displayOperationTime(timeStart, operationName);
 
@@ -87,13 +89,18 @@ public class BasicDataOperationsUsingQueue {
         // відстежуємо час пошуку граничних значень
         long timeStart = System.nanoTime();
 
-        // Collections.min() і Collections.max() обходять усі елементи черги ітератором
+        // min() і max() потоку переглядають усі елементи черги
         // і порівнюють їх через compareTo(), тому кожен виклик займає O(n).
         // Найменший елемент купи завжди лежить у її корені, тож його можна було б отримати
         // через peek() за O(1). Найбільший може бути в будь-якому листку купи, тому
         // для максимуму без повного перегляду не обійтися.
-        Duration minValue = Collections.min(valueQueue);
-        Duration maxValue = Collections.max(valueQueue);
+        // Обидва повертають Optional<Duration>; черга не порожня, тому значення є.
+        Duration minValue = valueQueue.stream()
+                .min(Duration::compareTo)
+                .orElseThrow();
+        Duration maxValue = valueQueue.stream()
+                .max(Duration::compareTo)
+                .orElseThrow();
 
         PerformanceTracker.displayOperationTime(timeStart, "визначення мiнiмального i максимального значення в PriorityQueue<Duration>");
 

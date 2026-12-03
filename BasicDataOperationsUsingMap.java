@@ -1,12 +1,10 @@
-import java.util.AbstractMap;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.Comparator;
 import java.util.Hashtable;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.TreeMap;
+import java.util.stream.Collectors;
 
 /**
  * Клас BasicDataOperationsUsingMap реалізує операції з колекціями типу Map для зберігання пар ключ-значення.
@@ -16,7 +14,7 @@ import java.util.TreeMap;
  * <p>Операції, які виконуються для кожного типу Map:</p>
  * <ul>
  *   <li>пошук за ключем;</li>
- *   <li>пошук за значенням (сортування списку пар + binarySearch);</li>
+ *   <li>пошук за значенням (потік пар Map.Entry, результат в Optional);</li>
  *   <li>виведення пар ключ-значення на консоль до і після сортування;</li>
  *   <li>сортування за ключами;</li>
  *   <li>визначення найменшого й найбільшого ключа;</li>
@@ -31,12 +29,6 @@ public class BasicDataOperationsUsingMap {
 
     private static final String VALUE_TO_SEARCH_AND_DELETE = "Аліна";
     private static final String VALUE_TO_ADD = "Кирило";
-
-    /**
-     * Компаратор для сортування Map.Entry за значеннями String (ім'ям власника).
-     * Використовує природний порядок рядків - String.compareTo().
-     */
-    private static final Comparator<Map.Entry<Cactus, String>> OWNER_COMPARATOR = Map.Entry.comparingByValue();
 
     private Hashtable<Cactus, String> hashtable;
     private TreeMap<Cactus, String> treeMap;
@@ -80,7 +72,8 @@ public class BasicDataOperationsUsingMap {
          * <p>Метод використовується:</p>
          * <ul>
          *   <li>TreeMap - для автоматичного впорядкування ключів;</li>
-         *   <li>Collections.sort() - для сортування списку ключів.</li>
+         *   <li>sorted(Map.Entry.comparingByKey()) - для сортування пар у потоці;</li>
+         *   <li>min() і max() потоку ключів - для пошуку найменшого й найбільшого ключа.</li>
          * </ul>
          *
          * <p>Метод узгоджений з equals(): compareTo() повертає 0 тоді й лише тоді,
@@ -181,17 +174,16 @@ public class BasicDataOperationsUsingMap {
         System.out.println("\n=== Пари ключ-значення в Hashtable ===");
         long timeStart = System.nanoTime();
 
-        for (Map.Entry<Cactus, String> entry : hashtable.entrySet()) {
-            System.out.println("  " + entry.getKey() + " -> " + entry.getValue());
-        }
+        hashtable.entrySet().forEach(entry ->
+                System.out.println("  " + entry.getKey() + " -> " + entry.getValue()));
 
         PerformanceTracker.displayOperationTime(timeStart, "виведення пар ключ-значення в Hashtable");
     }
 
     /**
      * Сортує Hashtable за ключами.
-     * Використовує Collections.sort() з природним порядком Cactus (Cactus.compareTo())
-     * і перезаписує hashtable новою Hashtable, заповненою у відсортованому порядку.
+     * Сортує потік пар за природним порядком Cactus (Cactus.compareTo())
+     * і перезаписує hashtable новою Hashtable, зібраною з відсортованого потоку.
      *
      * <p>Увага: Hashtable не зберігає порядок додавання, тому після сортування порядок
      * виведення не зміниться. Зберегти відсортований порядок може LinkedHashMap.</p>
@@ -199,18 +191,22 @@ public class BasicDataOperationsUsingMap {
     private void sortHashtable() {
         long timeStart = System.nanoTime();
 
-        // Створюємо список ключів і сортуємо за природним порядком Cactus
-        List<Cactus> sortedKeys = new ArrayList<>(hashtable.keySet());
-        Collections.sort(sortedKeys);
-
-        // Створюємо нову Hashtable і додаємо пари у порядку відсортованих ключів
-        Hashtable<Cactus, String> sortedHashtable = new Hashtable<>();
-        for (Cactus key : sortedKeys) {
-            sortedHashtable.put(key, hashtable.get(key));
-        }
-
-        // Перезаписуємо оригінальну hashtable
-        hashtable = sortedHashtable;
+        // 1) entrySet().stream() - перетворюємо пари ключ-значення в потік
+        // 2) sorted(Map.Entry.comparingByKey()) - сортуємо за ключами: Cactus.compareTo()
+        // 3) collect(Collectors.toMap(...)) - збираємо відсортовані пари в нову Hashtable:
+        //    - Map.Entry::getKey - екстрактор ключа
+        //    - Map.Entry::getValue - екстрактор значення
+        //    - (e1, e2) -> e1 - функція злиття для однакових ключів (береться перше значення)
+        //    - Hashtable::new - конструктор Map, у яку збирається результат;
+        //      без нього toMap() повернув би HashMap, і тип не збігся б з полем
+        hashtable = hashtable.entrySet().stream()
+                .sorted(Map.Entry.comparingByKey())
+                .collect(Collectors.toMap(
+                        Map.Entry::getKey,
+                        Map.Entry::getValue,
+                        (e1, e2) -> e1,
+                        Hashtable::new
+                ));
 
         PerformanceTracker.displayOperationTime(timeStart, "сортування Hashtable за ключами");
     }
@@ -236,29 +232,23 @@ public class BasicDataOperationsUsingMap {
 
     /**
      * Здійснює пошук елемента за значенням в Hashtable.
-     * Сортує список Map.Entry за значеннями та використовує бінарний пошук.
+     * Перебирає потік пар Map.Entry; результат - Optional, бо пари з таким значенням може не бути.
      */
     void findByValueInHashtable() {
         long timeStart = System.nanoTime();
 
-        // Створюємо список пар та сортуємо його за значеннями
-        List<Map.Entry<Cactus, String>> entries = new ArrayList<>(hashtable.entrySet());
-        Collections.sort(entries, OWNER_COMPARATOR);
+        // filter() залишає пари із заданим значенням, findFirst() повертає першу з них
+        Optional<Map.Entry<Cactus, String>> foundEntry = hashtable.entrySet().stream()
+                .filter(entry -> VALUE_TO_SEARCH_AND_DELETE.equals(entry.getValue()))
+                .findFirst();
 
-        // Тимчасова пара для пошуку: ключ не потрібен, порівнюється лише значення.
-        // До Hashtable вона не додається, тому null як ключ тут допустимий.
-        Map.Entry<Cactus, String> searchEntry = new AbstractMap.SimpleEntry<>(null, VALUE_TO_SEARCH_AND_DELETE);
+        PerformanceTracker.displayOperationTime(timeStart, "пошук за значенням в Hashtable");
 
-        int position = Collections.binarySearch(entries, searchEntry, OWNER_COMPARATOR);
-
-        PerformanceTracker.displayOperationTime(timeStart, "бінарний пошук за значенням в Hashtable");
-
-        if (position >= 0) {
-            Map.Entry<Cactus, String> foundEntry = entries.get(position);
-            System.out.println("Власника '" + VALUE_TO_SEARCH_AND_DELETE + "' знайдено. Кактус: " + foundEntry.getKey());
-        } else {
-            System.out.println("Власник '" + VALUE_TO_SEARCH_AND_DELETE + "' відсутній в Hashtable.");
-        }
+        foundEntry.ifPresentOrElse(
+                entry -> System.out.println("Власника '" + VALUE_TO_SEARCH_AND_DELETE
+                        + "' знайдено. Кактус: " + entry.getKey()),
+                () -> System.out.println("Власник '" + VALUE_TO_SEARCH_AND_DELETE
+                        + "' відсутній в Hashtable."));
     }
 
     /**
@@ -274,8 +264,9 @@ public class BasicDataOperationsUsingMap {
 
         long timeStart = System.nanoTime();
 
-        Cactus minKey = Collections.min(hashtable.keySet());
-        Cactus maxKey = Collections.max(hashtable.keySet());
+        // min() і max() повертають Optional<Cactus>; Hashtable не порожня, тому значення є
+        Cactus minKey = hashtable.keySet().stream().min(Cactus::compareTo).orElseThrow();
+        Cactus maxKey = hashtable.keySet().stream().max(Cactus::compareTo).orElseThrow();
 
         PerformanceTracker.displayOperationTime(timeStart, "визначення найменшого й найбільшого ключа в Hashtable");
 
@@ -314,22 +305,19 @@ public class BasicDataOperationsUsingMap {
 
     /**
      * Видаляє записи з Hashtable за значенням.
-     * Ключі спочатку збираються в список, бо remove() під час перебору entrySet()
-     * спричинив би ConcurrentModificationException.
+     * Ключі спочатку збираються в список, бо змінювати Map під час обходу її потоку не можна.
      */
     void removeByValueFromHashtable() {
         long timeStart = System.nanoTime();
 
-        List<Cactus> keysToRemove = new ArrayList<>();
-        for (Map.Entry<Cactus, String> entry : hashtable.entrySet()) {
-            if (VALUE_TO_SEARCH_AND_DELETE.equals(entry.getValue())) {
-                keysToRemove.add(entry.getKey());
-            }
-        }
+        // спочатку збираємо ключі пар із заданим значенням у список,
+        // потім видаляємо їх: змінювати Map під час обходу її потоку не можна
+        List<Cactus> keysToRemove = hashtable.entrySet().stream()
+                .filter(entry -> VALUE_TO_SEARCH_AND_DELETE.equals(entry.getValue()))
+                .map(Map.Entry::getKey)
+                .toList();
 
-        for (Cactus key : keysToRemove) {
-            hashtable.remove(key);
-        }
+        keysToRemove.forEach(hashtable::remove);
 
         PerformanceTracker.displayOperationTime(timeStart, "видалення за значенням з Hashtable");
 
@@ -346,9 +334,8 @@ public class BasicDataOperationsUsingMap {
         System.out.println("\n=== Пари ключ-значення в TreeMap ===");
         long timeStart = System.nanoTime();
 
-        for (Map.Entry<Cactus, String> entry : treeMap.entrySet()) {
-            System.out.println("  " + entry.getKey() + " -> " + entry.getValue());
-        }
+        treeMap.entrySet().forEach(entry ->
+                System.out.println("  " + entry.getKey() + " -> " + entry.getValue()));
 
         PerformanceTracker.displayOperationTime(timeStart, "виведення пар ключ-значення в TreeMap");
     }
@@ -374,26 +361,23 @@ public class BasicDataOperationsUsingMap {
 
     /**
      * Здійснює пошук елемента за значенням в TreeMap.
-     * Сортує список Map.Entry за значеннями та використовує бінарний пошук.
+     * Перебирає потік пар Map.Entry у порядку ключів; результат - Optional.
      */
     void findByValueInTreeMap() {
         long timeStart = System.nanoTime();
 
-        List<Map.Entry<Cactus, String>> entries = new ArrayList<>(treeMap.entrySet());
-        Collections.sort(entries, OWNER_COMPARATOR);
+        // filter() залишає пари із заданим значенням, findFirst() повертає першу з них
+        Optional<Map.Entry<Cactus, String>> foundEntry = treeMap.entrySet().stream()
+                .filter(entry -> VALUE_TO_SEARCH_AND_DELETE.equals(entry.getValue()))
+                .findFirst();
 
-        Map.Entry<Cactus, String> searchEntry = new AbstractMap.SimpleEntry<>(null, VALUE_TO_SEARCH_AND_DELETE);
+        PerformanceTracker.displayOperationTime(timeStart, "пошук за значенням в TreeMap");
 
-        int position = Collections.binarySearch(entries, searchEntry, OWNER_COMPARATOR);
-
-        PerformanceTracker.displayOperationTime(timeStart, "бінарний пошук за значенням в TreeMap");
-
-        if (position >= 0) {
-            Map.Entry<Cactus, String> foundEntry = entries.get(position);
-            System.out.println("Власника '" + VALUE_TO_SEARCH_AND_DELETE + "' знайдено. Кактус: " + foundEntry.getKey());
-        } else {
-            System.out.println("Власник '" + VALUE_TO_SEARCH_AND_DELETE + "' відсутній в TreeMap.");
-        }
+        foundEntry.ifPresentOrElse(
+                entry -> System.out.println("Власника '" + VALUE_TO_SEARCH_AND_DELETE
+                        + "' знайдено. Кактус: " + entry.getKey()),
+                () -> System.out.println("Власник '" + VALUE_TO_SEARCH_AND_DELETE
+                        + "' відсутній в TreeMap."));
     }
 
     /**
@@ -453,16 +437,14 @@ public class BasicDataOperationsUsingMap {
     void removeByValueFromTreeMap() {
         long timeStart = System.nanoTime();
 
-        List<Cactus> keysToRemove = new ArrayList<>();
-        for (Map.Entry<Cactus, String> entry : treeMap.entrySet()) {
-            if (VALUE_TO_SEARCH_AND_DELETE.equals(entry.getValue())) {
-                keysToRemove.add(entry.getKey());
-            }
-        }
+        // спочатку збираємо ключі пар із заданим значенням у список,
+        // потім видаляємо їх: змінювати Map під час обходу її потоку не можна
+        List<Cactus> keysToRemove = treeMap.entrySet().stream()
+                .filter(entry -> VALUE_TO_SEARCH_AND_DELETE.equals(entry.getValue()))
+                .map(Map.Entry::getKey)
+                .toList();
 
-        for (Cactus key : keysToRemove) {
-            treeMap.remove(key);
-        }
+        keysToRemove.forEach(treeMap::remove);
 
         PerformanceTracker.displayOperationTime(timeStart, "видалення за значенням з TreeMap");
 
